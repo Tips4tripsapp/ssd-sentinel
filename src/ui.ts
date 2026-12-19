@@ -750,7 +750,7 @@ export function findCompanionDrive<
 } | null {
   if (!selectedDisk) return null;
   const sourceIsHdd = /hdd/i.test(selectedDisk.type);
-  const minFreeBytes = sourceIsHdd ? 20 * 1024 ** 3 : 0;
+  const minFreeBytes = sourceIsHdd ? 20 * 1024 ** 3 : 1;
   let best: {
     disk_id: string;
     model: string;
@@ -765,8 +765,8 @@ export function findCompanionDrive<
     if (sourceIsHdd === targetIsHdd) continue;
     for (const v of d.volumes ?? []) {
       if (!/^ntfs$/i.test((v.filesystem ?? "").trim())) continue;
-      const free = Number(v.free_bytes ?? 0);
-      if (!Number.isFinite(free) || free < minFreeBytes) continue;
+      const free = v.free_bytes;
+      if (typeof free !== "number" || !Number.isInteger(free) || free < minFreeBytes) continue;
       if (!best || free > best.free_bytes) {
         best = {
           disk_id: d.id,
