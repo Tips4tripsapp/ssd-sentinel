@@ -140,6 +140,27 @@ export function startGuide(d: Disk, status: string): string {
   </section>`;
 }
 
+function spaceUsedCard(volumes: Disk["volumes"]): string {
+  const label = L("Kullanılan alan", "Space used");
+  if (!volumes.length) {
+    return metricCard(label, "—", L("Windows bölüm eşlemesi yok", "No mapped Windows volume"), "surface");
+  }
+  let capacity = 0;
+  let free = 0;
+  for (const { size_bytes: size, free_bytes: available } of volumes) {
+    if (
+      size === null || !Number.isFinite(size) || size <= 0 ||
+      available === null || !Number.isFinite(available) || available < 0 || available > size
+    ) {
+      return metricCard(label, "—", L("Bölüm verileri eksik", "Incomplete volume data"), "surface");
+    }
+    capacity += size;
+    free += available;
+  }
+  const used = clampPercent((1 - free / capacity) * 100);
+  return metricCard(label, `${used}<small>%</small>`, `${fmtBytes(free)} ${L("boş alan", "free")}`, "surface");
+}
+
 export function overviewView(props: OverviewViewProps): string {
   const { disk: d, state, history, healthForecast } = props;
   const lang = getLang();
@@ -151,9 +172,6 @@ export function overviewView(props: OverviewViewProps): string {
       : warnings.length
         ? "warning"
         : "ok";
-  const capacity = d.volumes.reduce((n, v) => n + (v.size_bytes ?? 0), 0),
-    free = d.volumes.reduce((n, v) => n + (v.free_bytes ?? 0), 0);
-  const used = capacity ? clampPercent((1 - free / capacity) * 100) : null;
   const ifaceLabel = d.interface
     ? formatInterface(d.interface, d.type)
     : L("Arayüz bilgisi yok", "No interface reported");
@@ -175,7 +193,7 @@ export function overviewView(props: OverviewViewProps): string {
       ${metricCard(L("Toplam yazılan", "Total written"), fmtBytes(d.metrics.written_bytes), L("Ömür boyu host yazması", "Lifetime host writes"), "export")}
       ${metricCard(L("Çalışma süresi", "Power-on time"), `${fmt(d.metrics.power_on_hours)} <small>${L("saat", "hrs")}</small>`, `${fmt(d.metrics.power_cycles)} ${L("güç döngüsü", "power cycles")}`, "clock")}
       ${metricCard(L("Disk kapasitesi", "Drive capacity"), fmtBytes(d.metrics.capacity_bytes), `${e(ifaceLabel)}`, "disk")}
-      ${metricCard(L("Kullanılan alan", "Space used"), used === null ? "—" : `${used}<small>%</small>`, capacity ? `${fmtBytes(free)} ${L("boş alan", "free")}` : L("Windows bölüm eşlemesi yok", "No mapped Windows volume"), "surface")}
+      ${spaceUsedCard(d.volumes)}
     </section>
     ${forecastCard(d, healthForecast)}
     <div class="two-columns overview-lower"><article class="card"><div class="section-title"><div><h2>${L("Sıcaklık geçmişi", "Temperature history")}</h2><p>${state?.source === "replay" ? L("Kayıt dosyasının gerçek yakalama zamanı", "Snapshot capture timestamp") : L("Yerel geçmiş · son 720 ölçüm", "Local history · last 720 samples")}</p></div><span class="chart-key"><i></i>${L("Sıcaklık", "Temp")}</span></div>${chart(

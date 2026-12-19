@@ -971,6 +971,32 @@ test("overview temperature marker is hidden when the sensor has no reading", () 
   setLang("en");
 });
 
+test("overview space used requires readings for every mapped volume", () => {
+  const disk = sampleDisk();
+  const first = { ...disk.volumes[0], size_bytes: 100, free_bytes: 50 };
+  const second = { ...first, letter: "D", size_bytes: 300 };
+  const render = (...volumes: Disk["volumes"]) =>
+    overviewView({ disk: { ...disk, volumes }, state: null, history: [], healthForecast: null });
+  try {
+    setLang("en");
+    const unknown = 'Space used</div><strong class="metric-value">—</strong><p>Incomplete volume data</p>';
+    assert.ok(render({ ...first, free_bytes: null }).includes(unknown));
+    assert.ok(render(first, { ...second, free_bytes: null }).includes(unknown));
+    assert.ok(render({ ...first, size_bytes: null }, second).includes(unknown));
+    assert.ok(render(first, { ...second, size_bytes: 0 }).includes(unknown));
+    for (const free_bytes of [-1, 301, NaN, Infinity]) {
+      assert.ok(render(first, { ...second, free_bytes }).includes(unknown));
+    }
+    assert.ok(render().includes("No mapped Windows volume"));
+    assert.ok(render({ ...first, free_bytes: 0 }).includes("100<small>%</small></strong><p>0 B free</p>"));
+    assert.ok(render(first, second).includes("75<small>%</small></strong><p>100 B free</p>"));
+    setLang("tr");
+    assert.ok(render(first, { ...second, free_bytes: null }).includes("Bölüm verileri eksik"));
+  } finally {
+    setLang("tr");
+  }
+});
+
 test("overviewView clamps health and volume percentages and escapes alert level classes", () => {
   setLang("en");
   const d = sampleDisk();
