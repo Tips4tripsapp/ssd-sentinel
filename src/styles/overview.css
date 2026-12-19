@@ -402,6 +402,10 @@
   width: 14px;
   height: 14px;
 }
+.notice-row.info .notice-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .notice-row.critical .notice-icon {
   background: var(--red-soft);
   color: var(--red);
