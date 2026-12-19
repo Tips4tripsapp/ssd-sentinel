@@ -41,3 +41,48 @@ check() {
 check --system 1 '--system install requires root' stderr
 check --help 0 'Usage:' stdout
 echo "Linux installer exits before invoking Cargo for unprivileged --system and --help."
+
+# Exercise user installs entirely inside a temporary HOME with a mock binary.
+mkdir -p "$work/repo/src-tauri/target/release" "$work/repo/src-tauri/icons"
+cp "$repo_root/packaging/linux/com.ssdsentinel.desktop.desktop" "$work/repo/packaging/linux/"
+cp "$repo_root/packaging/linux/com.ssdsentinel.desktop.metainfo.xml" "$work/repo/packaging/linux/"
+cp "$repo_root/src-tauri/icons/32x32.png" "$repo_root/src-tauri/icons/128x128.png" "$repo_root/src-tauri/icons/icon.png" "$work/repo/src-tauri/icons/"
+cat > "$work/repo/src-tauri/target/release/ssd-sentinel" <<'MOCK'
+#!/bin/sh
+printf '%s\n' "$0" "$@" > "$LAUNCH_LOG.tmp"
+mv "$LAUNCH_LOG.tmp" "$LAUNCH_LOG"
+MOCK
+chmod +x "$work/repo/src-tauri/target/release/ssd-sentinel"
+ln -s "$(type -P install)" "$work/bin/install"
+# Keep GNU sed available so this regression test can also run against the original installer.
+ln -s "$(type -P sed)" "$work/bin/sed"
+
+check_user_install() {
+  local name=$1 user_home=$2 data_home="$work/data-$1" desktop expected
+  mkdir -p "$user_home" "$data_home"
+  env -i PATH="$work/bin" HOME="$user_home" XDG_DATA_HOME="$data_home" \
+    CARGO_LOG="$work/cargo.log" "$BASH" "$work/repo/packaging/linux/install.sh" --user \
+    > "$work/stdout" 2> "$work/stderr" || fail "User install failed for $name."
+  [[ ! -e "$work/cargo.log" ]] || fail "User install unexpectedly invoked Cargo."
+  desktop="$data_home/applications/com.ssdsentinel.desktop.desktop"
+  expected="$(printf 'Exec="%s/.local/bin/ssd-sentinel" %%U' "$user_home")"
+  grep -Fxq -- "$expected" "$desktop" || fail "Wrong Exec entry for $name."
+  if command -v gio >/dev/null 2>&1; then
+    local marker="$work/launched"
+    rm -f -- "$marker"
+    LAUNCH_LOG="$marker" gio launch "$desktop" 'https://example.invalid/sentinel' \
+      > "$work/stdout" 2> "$work/stderr" || fail "GIO could not launch $name."
+    for _ in {1..30}; do
+      [[ -f "$marker" ]] && break
+      sleep 0.1
+    done
+    [[ -f "$marker" ]] || fail "Mock application did not run for $name."
+    cmp -s "$marker" <(printf '%s\n' "$user_home/.local/bin/ssd-sentinel" 'https://example.invalid/sentinel') || fail "Wrong executable or arguments for $name."
+  else
+    echo "GIO unavailable; skipped launcher execution for $name."
+  fi
+}
+
+check_user_install 'spaces and ampersand' "$work/Example User & Data"
+check_user_install 'ordinary path' "$work/ordinary"
+echo "Linux user installer writes a quoted executable path for ordinary and space/ampersand HOME paths."

@@ -50,7 +50,27 @@ else
   DATA_HOME="${XDG_DATA_HOME:-${HOME}/.local/share}"
   install -Dm755 "$BIN_PATH" "$BIN_HOME/ssd-sentinel"
   install -Dm644 "$SCRIPT_DIR/com.ssdsentinel.desktop.desktop" "$DATA_HOME/applications/com.ssdsentinel.desktop.desktop"
-  sed -i "s|^Exec=ssd-sentinel |Exec=${BIN_HOME}/ssd-sentinel |" "$DATA_HOME/applications/com.ssdsentinel.desktop.desktop"
+  executable="${BIN_HOME}/ssd-sentinel"
+  desktop_executable=""
+  for ((i = 0; i < ${#executable}; i++)); do
+    ch="${executable:i:1}"
+    case "$ch" in
+      '\') desktop_executable+='\\\\' ;;
+      '"'|'$'|'`') desktop_executable+="\\\\$ch" ;;
+      '%') desktop_executable+='%%' ;;
+      $'\n') desktop_executable+='\n' ;;
+      $'\r') desktop_executable+='\r' ;;
+      $'\t') desktop_executable+='\t' ;;
+      *) desktop_executable+="$ch" ;;
+    esac
+  done
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == 'Exec=ssd-sentinel '* ]]; then
+      printf 'Exec="%s" %s\n' "$desktop_executable" "${line#Exec=ssd-sentinel }"
+    else
+      printf '%s\n' "$line"
+    fi
+  done < "$SCRIPT_DIR/com.ssdsentinel.desktop.desktop" > "$DATA_HOME/applications/com.ssdsentinel.desktop.desktop"
   install -Dm644 "$SCRIPT_DIR/com.ssdsentinel.desktop.metainfo.xml" "$DATA_HOME/metainfo/com.ssdsentinel.desktop.metainfo.xml"
   install -Dm644 "$REPO_ROOT/src-tauri/icons/32x32.png" "$DATA_HOME/icons/hicolor/32x32/apps/com.ssdsentinel.desktop.png"
   install -Dm644 "$REPO_ROOT/src-tauri/icons/128x128.png" "$DATA_HOME/icons/hicolor/128x128/apps/com.ssdsentinel.desktop.png"
