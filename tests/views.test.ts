@@ -1856,3 +1856,72 @@ test("chart summary announces latest and range readings", () => {
     ),
   );
 });
+
+test("overview respects health status with informational notices in both languages", () => {
+  const warning = sampleDisk();
+  warning.health = {
+    percent: 73,
+    status: "warning",
+    method: "nvme-remaining-endurance",
+    explanation: "Üretici tüketilen dayanımı %27 bildiriyor.",
+  };
+  warning.alerts = [{
+    code: "num_err_log_entries",
+    level: "info",
+    title: "7634 · Hata günlüğü kaydı",
+    detail: "Geçersiz/desteklenmeyen komutlar da sayılır. Bozuk sektör sayısı değildir.",
+  }];
+  const healthy = structuredClone(warning);
+  healthy.health.status = "ok";
+  healthy.alerts = [{ code: "ata-199", level: "info", title: "CRC", detail: "Informational" }];
+  const warningWithoutAlerts = structuredClone(warning);
+  warningWithoutAlerts.alerts = [];
+  const warningWithAlert = structuredClone(warning);
+  warningWithAlert.alerts = [
+    { code: "temperature", level: "warning", title: "Sıcaklık", detail: "Yüksek" },
+    ...warning.alerts,
+  ];
+  const critical = structuredClone(warning);
+  critical.health.status = "critical";
+  critical.health.percent = null;
+  critical.alerts = [];
+  const render = (disk: Disk) => overviewView({ disk, state: null, history: [], healthForecast: null });
+
+  try {
+    for (const lang of ["en", "tr"] as const) {
+      setLang(lang);
+      const warnedHtml = render(warning);
+      assert.match(warnedHtml, /class="health-ring warning"/);
+      assert.match(warnedHtml, /<strong>73<small>%<\/small><\/strong>/);
+      assert.match(warnedHtml, /class="notice-row info"/);
+      assert.ok(warnedHtml.includes(lang === "en" ? "Error log entries recorded" : "7634 · Hata günlüğü kaydı"));
+      assert.ok(warnedHtml.includes(lang === "en" ? "NVMe error log entries contribute to this health warning." : "NVMe hata günlüğü kayıtları bu sağlık uyarısını etkiler."));
+      assert.ok(!warnedHtml.includes(lang === "en" ? "No active health warnings" : "Etkin sağlık uyarısı yok"));
+      assert.ok(warnedHtml.includes(startGuide(warning, "ok")), "guide recommendation is unchanged");
+
+      const healthyHtml = render(healthy);
+      assert.match(healthyHtml, /class="health-ring ok"/);
+      assert.ok(healthyHtml.includes(lang === "en" ? "No active health warnings" : "Etkin sağlık uyarısı yok"));
+      assert.doesNotMatch(healthyHtml, /class="notice-row warning"/);
+
+      const noAlertHtml = render(warningWithoutAlerts);
+      assert.match(noAlertHtml, /class="health-ring warning"/);
+      assert.ok(noAlertHtml.includes(lang === "en" ? "Drive health warning" : "Disk sağlığı uyarısı"));
+      assert.ok(!noAlertHtml.includes(lang === "en" ? "No active health warnings" : "Etkin sağlık uyarısı yok"));
+
+      const alertHtml = render(warningWithAlert);
+      assert.match(alertHtml, /class="notice-row warning"/);
+      assert.ok(alertHtml.includes(lang === "en" ? "High drive temperature" : "Sıcaklık"));
+      assert.match(alertHtml, /class="notice-row info"/);
+      assert.ok(alertHtml.includes(lang === "en" ? "NVMe error log entries contribute to this health warning." : "NVMe hata günlüğü kayıtları bu sağlık uyarısını etkiler."));
+
+      const criticalHtml = render(critical);
+      assert.match(criticalHtml, /class="health-ring critical"/);
+      assert.match(criticalHtml, /<strong>—<small><\/small><\/strong>/);
+      assert.ok(!criticalHtml.includes(lang === "en" ? "No active health warnings" : "Etkin sağlık uyarısı yok"));
+      assert.ok(criticalHtml.includes(lang === "en" ? "Critical" : "Kritik"));
+    }
+  } finally {
+    setLang("tr");
+  }
+});

@@ -172,6 +172,8 @@ export function overviewView(props: OverviewViewProps): string {
       : warnings.length
         ? "warning"
         : "ok";
+  // Keep the existing action recommendation independent from the health ring.
+  const healthStatus = d.health.status === "warning" && c === "ok" ? "warning" : c;
   const ifaceLabel = d.interface
     ? formatInterface(d.interface, d.type)
     : L("Arayüz bilgisi yok", "No interface reported");
@@ -181,14 +183,24 @@ export function overviewView(props: OverviewViewProps): string {
   const healthExp = translateHealthExplanation(d, lang);
   const rawTemp = d.metrics.temperature_c;
   const temp = typeof rawTemp === "number" && Number.isFinite(rawTemp) ? rawTemp : null;
-  const translatedWarnings = warnings.map((a) => ({
-    ...a,
-    ...translateAlert(a, lang),
-  }));
+  const relevantInfo = d.health.status === "warning" && d.health.method === "nvme-remaining-endurance"
+    ? d.alerts.filter((a) => a.level === "info" && a.code === "num_err_log_entries")
+    : [];
+  const translatedWarnings = [...warnings, ...relevantInfo].map((a) => {
+    const translated = translateAlert(a, lang);
+    return {
+      ...a,
+      ...translated,
+      detail: a.level === "info" && a.code === "num_err_log_entries"
+        ? `${L("NVMe hata günlüğü kayıtları bu sağlık uyarısını etkiler.", "NVMe error log entries contribute to this health warning.")} ${translated.detail}`
+        : translated.detail,
+    };
+  });
+  const criticalDetail = translatedWarnings.find((a) => a.level === "critical")?.detail;
   return `${heading(d, L("DİSK DURUMU", "DRIVE OVERVIEW"), d.model, L("Diskinizin durumu tek bakışta. Ne yapacağınızı bilmiyorsanız aşağıdaki sırayı izleyin.", "Your drive status at a glance. Follow the steps below if you're unsure where to start."), "", state?.updated_at)}
     ${startGuide(d, c)}
     <section class="overview-grid" aria-label="${L("Disk sağlık özeti", "Drive health summary")}">
-      <article class="card health-card"><div class="card-title">${icon("shield")}<h2>${L("Sağlık ve dayanım", "Health &amp; endurance")}</h2><span class="card-tag">SMART</span></div><div class="health-main"><div class="health-ring ${c}"><svg viewBox="0 0 160 160" aria-hidden="true"><circle class="ring-track" cx="80" cy="80" r="67"/><circle class="ring-progress" cx="80" cy="80" r="67" stroke-dasharray="421" stroke-dashoffset="${health === null ? 421 : 421 * (1 - health / 100)}"/></svg><div><strong>${health ?? "—"}<small>${health === null ? "" : "%"}</small></strong><span>${health === null ? L("BİLİNMİYOR", "UNKNOWN") : L("KALAN DAYANIM", "ENDURANCE LEFT")}</span></div></div><div class="health-description">${pill(health === null ? L("Puan doğrulanamadı", "Score unverified") : c === "ok" ? L("Normal durumda", "Healthy") : L("İnceleme önerilir", "Attention advised"), c)}<h3>${health === null ? L("Daha fazla veri gerekli", "More data required") : c === "ok" ? L("Diskiniz iyi görünüyor.", "Your drive looks healthy.") : L("Önce verilerinizi koruyun.", "Protect your data first.")}</h3><p>${e(health === null ? healthExp : (translatedWarnings[0]?.detail ?? L("İzlenen sağlık alanlarında bir uyarı bulunmuyor. Düzenli yedek almayı unutmayın.", "No warnings in monitored SMART attributes. Continue maintaining regular backups.")))}</p></div></div><details class="health-method" data-details-key="health-method"><summary>${L("Bu değer nasıl hesaplanıyor?", "How is this score calculated?")}${icon("chevron")}</summary><p>${e(healthExp)}</p></details></article>
+      <article class="card health-card"><div class="card-title">${icon("shield")}<h2>${L("Sağlık ve dayanım", "Health &amp; endurance")}</h2><span class="card-tag">SMART</span></div><div class="health-main"><div class="health-ring ${healthStatus}"><svg viewBox="0 0 160 160" aria-hidden="true"><circle class="ring-track" cx="80" cy="80" r="67"/><circle class="ring-progress" cx="80" cy="80" r="67" stroke-dasharray="421" stroke-dashoffset="${health === null ? 421 : 421 * (1 - health / 100)}"/></svg><div><strong>${health ?? "—"}<small>${health === null ? "" : "%"}</small></strong><span>${health === null ? L("BİLİNMİYOR", "UNKNOWN") : L("KALAN DAYANIM", "ENDURANCE LEFT")}</span></div></div><div class="health-description">${pill(healthStatus === "critical" ? L("Kritik", "Critical") : health === null ? L("Puan doğrulanamadı", "Score unverified") : healthStatus === "ok" ? L("Normal durumda", "Healthy") : L("İnceleme önerilir", "Attention advised"), healthStatus)}<h3>${healthStatus === "critical" ? L("Önce verilerinizi koruyun.", "Protect your data first.") : health === null ? L("Daha fazla veri gerekli", "More data required") : healthStatus === "ok" ? L("Diskiniz iyi görünüyor.", "Your drive looks healthy.") : L("Önce verilerinizi koruyun.", "Protect your data first.")}</h3><p>${e(health === null ? (healthStatus === "critical" ? criticalDetail ?? healthExp : healthExp) : (translatedWarnings[0]?.detail ?? (healthStatus !== "ok" ? healthExp : L("İzlenen sağlık alanlarında bir uyarı bulunmuyor. Düzenli yedek almayı unutmayın.", "No warnings in monitored SMART attributes. Continue maintaining regular backups."))))}</p></div></div><details class="health-method" data-details-key="health-method"><summary>${L("Bu değer nasıl hesaplanıyor?", "How is this score calculated?")}${icon("chevron")}</summary><p>${e(healthExp)}</p></details></article>
       <article class="card temperature-card"><div class="card-title">${icon("temperature")}<h2>${L("Sıcaklık", "Temperature")}</h2><span class="mini-status ${temp !== null && temp >= 55 ? "warning" : ""}">${temp === null ? L("Bilinmiyor", "Unknown") : temp >= 55 ? L("Yüksek", "High") : L("Normal", "Normal")}</span></div><div class="temperature-value">${fmt(temp)}<span>°C</span></div><div class="temperature-scale"><span></span>${temp === null ? "" : `<i style="left:${Math.min(96, Math.max(2, temp))}%"></i>`}</div><div class="scale-labels"><span>0 °C</span><span>50 °C</span><span>100 °C</span></div><p class="muted">${temp === null ? L("Aygıt bu ölçümü bildirmedi.", "Device did not report temperature.") : L("Üreticinin bildirdiği anlık sıcaklık.", "Real-time vendor sensor reading.")}</p></article>
       ${metricCard(L("Toplam yazılan", "Total written"), fmtBytes(d.metrics.written_bytes), L("Ömür boyu host yazması", "Lifetime host writes"), "export")}
       ${metricCard(L("Çalışma süresi", "Power-on time"), `${fmt(d.metrics.power_on_hours)} <small>${L("saat", "hrs")}</small>`, `${fmt(d.metrics.power_cycles)} ${L("güç döngüsü", "power cycles")}`, "clock")}
@@ -203,13 +215,15 @@ export function overviewView(props: OverviewViewProps): string {
     )}<div class="chart-footer"><span>${history.length ? date(history[0].time) : L("Ölçüm bekleniyor", "Waiting for samples")}</span><span>${history.length === 1 ? L("1 gerçek ölçüm · eğilim için daha fazla örnek gerekli", "1 real measurement · collect more for trend") : `${history.length} ${L("ölçüm", "samples")}`}</span></div></article><article class="card"><div class="section-title"><div><h2>${L("Dikkat edilmesi gerekenler", "Health notices")}</h2><p>${L("Diskin bildirdiği uyarılar", "Alerts reported by the drive")}</p></div><span class="small-count">${translatedWarnings.length}</span></div>${
       translatedWarnings.length
         ? translatedWarnings
-            .slice(0, 3)
+            .filter((a, index) => index < 3 || a.level === "info")
             .map(
               (a) =>
-                `<div class="notice-row ${e(a.level)}"><span class="notice-icon">${icon("alert")}</span><div><strong>${e(a.title)}</strong><p>${e(a.detail)}</p></div></div>`,
+                `<div class="notice-row ${e(a.level)}"><span class="notice-icon">${icon(a.level === "info" ? "info" : "alert")}</span><div><strong>${e(a.title)}</strong><p>${e(a.detail)}</p></div></div>`,
             )
             .join("")
-        : `<div class="all-clear">${icon("check")}<div><strong>${L("Etkin sağlık uyarısı yok", "No active health warnings")}</strong><p>${L("Düzenli yedek ve izleme ile devam edin.", "Maintain regular backups and monitoring.")}</p></div></div>`
+        : healthStatus === "critical" || healthStatus === "warning"
+          ? `<div class="notice-row ${healthStatus}"><span class="notice-icon">${icon("alert")}</span><div><strong>${healthStatus === "critical" ? L("Kritik disk sağlığı durumu", "Critical drive health") : L("Disk sağlığı uyarısı", "Drive health warning")}</strong><p>${L("Diskin bildirdiği sağlık durumunu inceleyin.", "Review the reported drive health status.")}</p></div></div>`
+          : `<div class="all-clear">${icon("check")}<div><strong>${L("Etkin sağlık uyarısı yok", "No active health warnings")}</strong><p>${L("Düzenli yedek ve izleme ile devam edin.", "Maintain regular backups and monitoring.")}</p></div></div>`
     }</article></div>
     <article class="card volume-card"><div class="section-title"><div><h2>${L("Bölümler ve disk bilgisi", "Volumes &amp; hardware details")}</h2><p>${L("Kimliği doğrulanmış Windows eşlemesi", "Verified Windows partition mapping")}</p></div>${pill(state?.admin ? L("Yönetici erişimi", "Administrator access") : L("Standart erişim", "Standard access"))}</div>${
       d.volumes.length
