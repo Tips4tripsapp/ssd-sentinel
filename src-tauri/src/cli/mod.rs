@@ -221,24 +221,45 @@ pub fn run(args: &[String]) -> i32 {
     let redact = has_flag(args, "--redact");
     let confirm = has_flag(args, "--confirm");
     let portable_flag = has_flag(args, "--portable");
-    let snap = match find_flag_value(args, "--snapshot-dir") {
+    let report_path_error = |error: &str| {
+        if sub == "check" && json_mode {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "status": "error",
+                    "exit_code": 3,
+                    "error": error,
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            eprintln!("{error}");
+        }
+    };
+    let find_path_value = |flag: &str| match find_flag_value(args, flag) {
+        Ok(Some(value)) if sub == "check" && value.is_empty() => {
+            Err(format!("{flag} requires an argument"))
+        }
+        result => result,
+    };
+    let snap = match find_path_value("--snapshot-dir") {
         Ok(s) => s.map(PathBuf::from),
         Err(e) => {
-            eprintln!("{e}");
+            report_path_error(&e);
             return flag_err_code;
         }
     };
-    let explicit_data_dir = match find_flag_value(args, "--data-dir") {
+    let explicit_data_dir = match find_path_value("--data-dir") {
         Ok(s) => s.map(PathBuf::from),
         Err(e) => {
-            eprintln!("{e}");
+            report_path_error(&e);
             return flag_err_code;
         }
     };
-    let explicit_smartctl = match find_flag_value(args, "--smartctl") {
+    let explicit_smartctl = match find_path_value("--smartctl") {
         Ok(s) => s.map(PathBuf::from),
         Err(e) => {
-            eprintln!("{e}");
+            report_path_error(&e);
             return flag_err_code;
         }
     };
