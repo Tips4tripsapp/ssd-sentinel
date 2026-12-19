@@ -231,6 +231,7 @@ export const BACKEND_PAIRS: readonly (readonly [string, string])[] = [
   ["BPB hatası", "BPB error"],
   ["Bu aygıttan SMART tablosu alınamadı (UDisks2/smartctl veya Polkit yetkisi gerekebilir).", "No SMART attribute table reported (UDisks2/smartctl or Polkit authentication may be needed)."],
   ["Bu diskin SMART okuması eksik; işlem için Yönetici olarak açıp yenileyin.", "SMART read for this drive is incomplete; restart as Administrator and refresh before running this operation."],
+  ["Bu diskin SMART verileri eksik okundu.", "SMART readings for this drive are incomplete."],
   ["Bu dosya türü (.{ext}) için satır içi önizleme desteklenmiyor; güvenli şekilde kurtarıp açabilirsiniz.", "Inline preview is not supported for this file type (.{ext}); you can safely recover and open it."],
   ["Bu dosya türü için satır içi önizleme desteklenmiyor; güvenli şekilde kurtarıp açabilirsiniz.", "Inline preview is not supported for this file type; you can safely recover and open it."],
   ["Bu dosyanın sektörleri SSD TRIM tarafından sıfırlandığı için içerik kurtarılamaz.", "This file's content cannot be recovered because its sectors were zeroed by SSD TRIM."],
