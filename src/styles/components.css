@@ -442,6 +442,9 @@ select {
 .benchmark-head span:not(:first-child) {
   text-align: center;
 }
+.benchmark-combined {
+  grid-column: 2 / -1;
+}
 .benchmark-result-row {
   display: grid;
   grid-template-columns: 100px 1fr 1fr;

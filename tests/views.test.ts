@@ -747,6 +747,52 @@ test("modals renderDryRunBox, describeOptimization, and optimizeApiFor", () => {
   assert.equal(safeImageDataUrl(null), null);
 });
 
+test("performanceView shows saved mixed I/O once without a read or random-only verdict", () => {
+  const row = { id: "seq", name: "SEQ Q1", block_kib: 1024, queue: 1, threads: 1, random: false };
+  const best = { mb_s: 1234, iops: 5678, latency_us: 42, seconds: 5, read_bytes: "70", write_bytes: "30" };
+  const view = (directions: string[], unit: "mb_s" | "iops" | "latency_us") =>
+    performanceView({
+      disk: sampleDisk(),
+      state: sampleState({
+        performance: { disks: [], error: null },
+        profiles: { nvme: [row] },
+        engine: { name: "Mock", available: true },
+      }),
+      letter: "C",
+      livePoints: [],
+      job: {
+        status: "completed", progress: 100, phase: "",
+        results: directions.map((direction) => ({
+          row,
+          direction,
+          best: direction === "write" ? { ...best, mb_s: 987 } : best,
+          samples: [],
+        })),
+      } as Job,
+      benchmarkHistory: [],
+      bench: { profile: "nvme", mode: "read", size_mib: 256, repeats: 1, seconds: 5, interval: 0, data: "random", row: "all" },
+      benchPreset: "quick",
+      unit,
+      pending: false,
+    });
+
+  for (const lang of ["en", "tr"] as const) {
+    setLang(lang);
+    for (const unit of ["mb_s", "iops", "latency_us"] as const) {
+      const html = view(["mix"], unit);
+      assert.ok(html.includes(lang === "en" ? "MIXED (READ + WRITE)" : "KARMA (OKUMA + YAZMA)"));
+      assert.ok(!html.includes("bench-verdict"));
+      const value = best[unit].toLocaleString(lang);
+      assert.equal(html.split(`<strong>${value}</strong>`).length - 1, 1);
+    }
+    const separate = view(["read", "write"], "mb_s");
+    assert.ok(separate.includes("bench-verdict-speed"));
+    assert.ok(separate.includes(`<strong>${best.mb_s.toLocaleString(lang)}</strong>`));
+    assert.ok(separate.includes("<strong>987</strong>"));
+  }
+  setLang("tr");
+});
+
 test("performanceView escapes backend performance error HTML", () => {
   setLang("en");
   const d = sampleDisk();

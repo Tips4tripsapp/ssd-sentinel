@@ -62,8 +62,10 @@ export function performanceView(props: PerformanceViewProps): string {
   const p = state?.performance.disks.find((diskPerf) => diskPerf.number === d.os_disk_number);
   const rows = state?.profiles[bench.profile] ?? [];
   const can = canStart(state, d) && canWrite(state) && !!state?.engine.available && !pending;
+  const mixed = job?.results.some((r) => r.direction === "mix");
+  const directions = mixed ? ["mix"] : ["read", "write"];
   const seqReadResult = job?.results
-    .filter((r) => !r.row.random && (r.direction === "read" || r.direction === "mix"))
+    .filter((r) => !r.row.random && r.direction === "read")
     .sort((a, b) => (b.best.mb_s ?? 0) - (a.best.mb_s ?? 0))[0];
   const speedEval = evaluateBenchmarkSpeed(
     seqReadResult?.best.mb_s,
@@ -81,7 +83,7 @@ export function performanceView(props: PerformanceViewProps): string {
         </div>
         <p>${e(speedEval.detail)}</p>
       </div>`
-    : job?.results.length
+    : job?.results.length && !mixed
       ? `<div class="bench-verdict bench-verdict-neutral">
           <div class="inline-actions">
             <span class="eyebrow">${L("DİSKİNE GÖRE DEĞERLENDİRME", "DRIVE EVALUATION", lang)}</span>
@@ -183,19 +185,20 @@ export function performanceView(props: PerformanceViewProps): string {
         ],
         bench.interval,
       )}</div></details>${button("start-benchmark", L("Testi başlat", "Run benchmark", lang), "play", "primary full", !can)}<p class="form-hint">${e(writeDisabledReasonFor(d, state) || (!state?.engine.available ? L("Yerleşik Direct-I/O motoru yalnız Windows'ta çalışır.", "Built-in Direct-I/O engine requires Windows.", lang) : L("Salt okuma testi bile hazırlıkta geçici dosya yazar.", "Even read-only tests create a temporary test file before measuring.", lang)))}</p></div>
-    <div class="benchmark-results">${verdictHtml}<div class="benchmark-table"><div class="benchmark-head"><span>TEST</span><span>${L("OKUMA", "READ", lang)}</span><span>${L("YAZMA", "WRITE", lang)}</span></div>${rows
+    <div class="benchmark-results">${verdictHtml}<div class="benchmark-table"><div class="benchmark-head"><span>TEST</span>${
+      mixed
+        ? `<span class="benchmark-combined">${L("KARMA (OKUMA + YAZMA)", "MIXED (READ + WRITE)", lang)}</span>`
+        : `<span>${L("OKUMA", "READ", lang)}</span><span>${L("YAZMA", "WRITE", lang)}</span>`
+    }</div>${rows
       .map(
         (row) =>
-          `<div class="benchmark-result-row"><button data-bench-row="${e(row.id)}" ${!can ? "disabled" : ""}><strong>${e(row.name.split(" ")[0])}</strong><small>${e(row.name.split(" ")[1])}</small></button>${[
-            "read",
-            "write",
-          ]
+          `<div class="benchmark-result-row"><button data-bench-row="${e(row.id)}" ${!can ? "disabled" : ""}><strong>${e(row.name.split(" ")[0])}</strong><small>${e(row.name.split(" ")[1])}</small></button>${directions
             .map((dir) => {
               const m = job?.results.find(
-                (r) => r.row.id === row.id && (r.direction === dir || r.direction === "mix"),
+                (r) => r.row.id === row.id && r.direction === dir,
               )?.best;
               const n = m?.[unit];
-              return `<div class="score"><span style="width:${n == null ? 0 : Math.min(100, unit === "mb_s" ? n / 70 : unit === "iops" ? n / 10000 : n / 5)}%"></span><strong>${fmt(n, unit === "iops" ? 0 : 2)}</strong><small>${m ? unitLabels[unit] : L("Ölçülmedi", "Not run", lang)}</small></div>`;
+              return `<div class="score${mixed ? " benchmark-combined" : ""}"><span style="width:${n == null ? 0 : Math.min(100, unit === "mb_s" ? n / 70 : unit === "iops" ? n / 10000 : n / 5)}%"></span><strong>${fmt(n, unit === "iops" ? 0 : 2)}</strong><small>${m ? unitLabels[unit] : L("Ölçülmedi", "Not run", lang)}</small></div>`;
             })
             .join("")}</div>`,
       )
