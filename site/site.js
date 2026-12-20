@@ -35,9 +35,29 @@
   const navToggle = document.getElementById("nav-toggle");
   const navLinks = document.getElementById("site-nav");
   if (navToggle && navLinks) {
-    navToggle.addEventListener("click", () => {
-      const open = navLinks.classList.toggle("open");
+    const isOpen = () => navToggle.getAttribute("aria-expanded") === "true";
+    const setOpen = (open) => {
+      navLinks.classList.toggle("open", open);
       navToggle.setAttribute("aria-expanded", String(open));
+      if (open) navLinks.querySelector("a[href]").focus();
+    };
+
+    navToggle.addEventListener("click", () => setOpen(!isOpen()));
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && isOpen()) {
+        const inMenu = navLinks.contains(document.activeElement);
+        setOpen(false);
+        if (inMenu) navToggle.focus();
+      }
+    });
+    const mobile = matchMedia("(max-width: 960px)");
+    // The browser can blur a hidden link before the media query change fires.
+    navLinks.addEventListener("focusout", (event) => {
+      if (!event.relatedTarget && mobile.matches && !isOpen()) navToggle.focus();
+    });
+    mobile.addEventListener("change", (event) => {
+      setOpen(false);
+      if (event.matches && navLinks.contains(document.activeElement)) navToggle.focus();
     });
   }
 
