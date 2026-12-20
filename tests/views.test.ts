@@ -592,6 +592,39 @@ test("toolsView and quickOpenCard reflect platform, update status, and write gua
   setLang("tr");
 });
 
+test("drive buttons announce health independently of the percentage in both languages", () => {
+  const disks = ["ok", "warning", "critical", "unknown"].map((status) => {
+    const disk = sampleDisk();
+    disk.id = status;
+    disk.model = 'Drive "A"';
+    disk.health.status = status;
+    disk.health.percent = status === "ok" || status === "warning" ? 100 : null;
+    return disk;
+  });
+  try {
+    for (const lang of ["en", "tr"] as const) {
+      setLang(lang);
+      const html = navigation({
+        state: sampleState({ disks }), selected: "warning", page: "overview",
+        events: [], brandLogoUrl: "/sentinel.svg", isDark: false,
+      });
+      const tiles = html.match(/<button [^>]*data-disk="[^"]+"[^>]*>/g) ?? [];
+      assert.equal(tiles.length, 4);
+      const labels = lang === "en"
+        ? ["Normal, 100%", "Attention advised, 100%", "Critical", "Unknown"]
+        : ["Normal, %100", "İnceleme önerilir, %100", "Kritik", "Bilinmiyor"];
+      tiles.forEach((tile, i) => {
+        const name = tile.match(/aria-label="([^"]+)"/)?.[1];
+        assert.ok(name?.includes("Drive &quot;A&quot;"), tile);
+        assert.ok(name?.endsWith(labels[i] + ", 39 °C"), tile);
+        assert.ok(tile.includes('aria-pressed="' + (i === 1) + '"'));
+      });
+    }
+  } finally {
+    setLang("tr");
+  }
+});
+
 test("navigation and header render props cleanly without DOM globals", () => {
   const d = sampleDisk();
   const events: Event[] = [
