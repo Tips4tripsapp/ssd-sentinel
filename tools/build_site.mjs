@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse } from "parse5";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -38,6 +39,28 @@ function listHtmlFiles(dir) {
     }
   }
   return results;
+}
+
+function* elements(node) {
+  if (node.tagName) yield node;
+  for (const child of node.childNodes ?? []) yield* elements(child);
+}
+
+const documents = new Map();
+function readDocument(file) {
+  if (!documents.has(file)) {
+    documents.set(file, parse(fs.readFileSync(file, "utf8"), { sourceCodeLocationInfo: true }));
+  }
+  return documents.get(file);
+}
+
+function htmlIds(file) {
+  const ids = new Set();
+  for (const element of elements(readDocument(file))) {
+    const id = element.attrs.find((attribute) => attribute.name === "id");
+    if (id) ids.add(id.value);
+  }
+  return ids;
 }
 
 fs.rmSync(outDir, { recursive: true, force: true });
@@ -136,32 +159,51 @@ for (const htmlFile of htmlFiles) {
     }
   }
 
-  const attrRegex = /\b(?:href|src)="([^"]+)"/gi;
-  for (const match of html.matchAll(attrRegex)) {
-    const target = match[1];
-    if (
-      target.startsWith("http://") ||
-      target.startsWith("https://") ||
-      target.startsWith("#") ||
-      target.startsWith("mailto:")
-    ) {
-      continue;
-    }
+  for (const element of elements(readDocument(htmlFile))) {
+    for (const attribute of element.attrs) {
+      if (attribute.name !== "href" && attribute.name !== "src") continue;
+      const target = attribute.value.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "");
+      if (!target) continue;
+      const location = element.sourceCodeLocation?.attrs?.[attribute.name];
+      const rawAttribute = location ? html.slice(location.startOffset, location.endOffset) : "";
+      const rawMatch = rawAttribute.match(/^[^=]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/);
+      const rawTarget = rawMatch?.[1] ?? rawMatch?.[2] ?? rawMatch?.[3] ?? target;
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(target)) {
+        continue;
+      }
 
-    const cleanTarget = target.split("#")[0].split("?")[0];
-    let resolved;
-    if (cleanTarget.startsWith(`${basePath}/`) || cleanTarget === basePath) {
-      const sub = cleanTarget.slice(basePath.length).replace(/^\/+/, "");
-      resolved = path.join(outDir, sub);
-    } else if (cleanTarget.startsWith("/")) {
-      resolved = path.join(outDir, cleanTarget.replace(/^\/+/, ""));
-    } else {
-      resolved = path.resolve(path.dirname(htmlFile), cleanTarget);
-    }
+      const hashIndex = target.indexOf("#");
+      const cleanTarget = (hashIndex < 0 ? target : target.slice(0, hashIndex)).split("?")[0];
+      const fragment = hashIndex < 0 ? "" : target.slice(hashIndex + 1);
+      let resolved;
+      if (!cleanTarget) {
+        resolved = htmlFile;
+      } else if (cleanTarget.startsWith(`${basePath}/`) || cleanTarget === basePath) {
+        const sub = cleanTarget.slice(basePath.length).replace(/^\/+/, "");
+        resolved = path.join(outDir, sub);
+      } else if (cleanTarget.startsWith("/")) {
+        resolved = path.join(outDir, cleanTarget.replace(/^\/+/, ""));
+      } else {
+        resolved = path.resolve(path.dirname(htmlFile), cleanTarget);
+      }
 
-    const existsDirect = fs.existsSync(resolved) && fs.statSync(resolved).isFile();
-    const existsDirIndex = fs.existsSync(path.join(resolved, "index.html"));
-    assert(existsDirect || existsDirIndex, `Broken local link "${target}" in ${relHtml} (checked ${resolved})`);
+      const existsDirect = fs.existsSync(resolved) && fs.statSync(resolved).isFile();
+      const indexFile = path.join(resolved, "index.html");
+      const existsDirIndex = fs.existsSync(indexFile) && fs.statSync(indexFile).isFile();
+      assert(existsDirect || existsDirIndex, `Broken local link "${rawTarget}" in ${relHtml} (checked ${resolved})`);
+
+      const destination = existsDirect ? resolved : indexFile;
+      if (fragment && [".html", ".htm"].includes(path.extname(destination).toLowerCase())) {
+        let decodedFragment = fragment;
+        try {
+          decodedFragment = decodeURIComponent(fragment.replace(/%(?![0-9a-f]{2})/gi, "%25"));
+        } catch {
+          // A literal percent in an ID need not be a valid URL escape.
+        }
+        const ids = htmlIds(destination);
+        assert(ids.has(fragment) || ids.has(decodedFragment), `Broken local link "${rawTarget}" in ${relHtml} (missing fragment in ${destination})`);
+      }
+    }
   }
 }
 
