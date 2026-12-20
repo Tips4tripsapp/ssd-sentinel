@@ -42,7 +42,7 @@ fn plot_history_metric(
 ) {
     for run in history_runs(rows, metric) {
         if run.len() == 1 {
-            plot_ui.points(Points::new(run).name(label).color(color).radius(3.0));
+            plot_ui.points(Points::new(run).name(label).color(color).radius(3.0_f32));
         } else {
             plot_ui.line(Line::new(run).name(label).color(color));
         }
