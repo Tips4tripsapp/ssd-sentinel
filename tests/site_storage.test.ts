@@ -12,10 +12,11 @@ function element(textContent = "", attributes: Record<string, string> = {}) {
   return {
     textContent,
     classList: {
-      toggle(name: string) {
-        if (classes.delete(name)) return false;
-        classes.add(name);
-        return true;
+      contains: (name: string) => classes.has(name),
+      toggle(name: string, force: boolean) {
+        if (force) classes.add(name);
+        else classes.delete(name);
+        return force;
       },
     },
     getAttribute(name: string) { return state.get(name) ?? null; },
@@ -32,21 +33,36 @@ function element(textContent = "", attributes: Record<string, string> = {}) {
 function site(storage: { getItem(key: string): string | null; setItem(key: string, value: string): void }) {
   const root = element("", { "data-theme": "dark" });
   const theme = element();
-  const menu = element();
-  const nav = element();
+  let activeElement: ReturnType<typeof element> | undefined;
+  const menu = { ...element(), focus() { activeElement = menu; } };
+  const firstLink = { ...element("Home"), focus() { activeElement = firstLink; } };
+  const nav = {
+    ...element(),
+    querySelector: () => firstLink,
+    contains: (target: unknown) => target === firstLink,
+  };
+  const keys = new EventTarget();
+  const viewport = new EventTarget();
   const copy = element("Copy", { "data-copy": "example" });
   const targets: Record<string, ReturnType<typeof element>> = {
     "theme-toggle": theme, "nav-toggle": menu, "site-nav": nav, example: element("ssd-sentinel --help"),
   };
   const copied: string[] = [];
   runInNewContext(script, {
-    document: { documentElement: root, getElementById: (id: string) => targets[id] ?? null, querySelectorAll: () => [copy] },
+    document: {
+      documentElement: root,
+      get activeElement() { return activeElement; },
+      getElementById: (id: string) => targets[id] ?? null,
+      querySelectorAll: () => [copy],
+      addEventListener: keys.addEventListener.bind(keys),
+    },
+    matchMedia: () => viewport,
     localStorage: storage,
     navigator: { clipboard: { async writeText(value: string) { copied.push(value); } } },
     setTimeout() { return 1; },
     clearTimeout() {},
   });
-  return { root, theme, menu, copy, copied };
+  return { root, theme, menu, copy, copied, keys, viewport, nav, firstLink, focused: () => activeElement };
 }
 
 test("blocked theme storage does not stop the menu or copy controls", async () => {
@@ -85,4 +101,25 @@ test("a stored theme is restored and normal writes still save the change", () =>
   assert.equal(root.getAttribute("data-theme"), "light");
   theme.click();
   assert.equal(preference.get("ssd-sentinel-site-theme"), "dark");
+});
+
+test("opening the menu focuses its first link and Escape returns to the toggle", () => {
+  const { menu, keys, firstLink, focused } = site({ getItem: () => null, setItem() {} });
+  menu.click();
+  assert.equal(focused(), firstLink);
+  keys.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  assert.equal(menu.getAttribute("aria-expanded"), "false");
+  assert.equal(focused(), menu);
+});
+
+test("resizing an open menu leaves desktop links visible and resets the mobile menu", () => {
+  const { menu, viewport, nav, firstLink, focused } = site({ getItem: () => null, setItem() {} });
+  menu.click();
+  assert.ok(nav.classList.contains("open"));
+  viewport.dispatchEvent(Object.assign(new Event("change"), { matches: false }));
+  assert.equal(menu.getAttribute("aria-expanded"), "false");
+  assert.ok(!nav.classList.contains("open"));
+  assert.equal(focused(), firstLink);
+  viewport.dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+  assert.equal(focused(), menu);
 });
