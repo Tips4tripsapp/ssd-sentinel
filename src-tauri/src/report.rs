@@ -273,6 +273,17 @@ th{{color:#929da7;font-weight:600}}.mono{{font-family:Consolas,monospace}}
                 html_escape(aligned),
                 html_escape(&op_pct)
             );
+            if disk["read_incomplete"].as_bool() == Some(true) {
+                let _ = writeln!(
+                    body,
+                    "<p><span class=\"pill warning\">{}</span></p>",
+                    crate::i18n::pick(
+                        en,
+                        "Bu diskin SMART verileri eksik okundu.",
+                        "SMART readings for this drive are incomplete.",
+                    )
+                );
+            }
             if let Some(vols) = disk["volumes"].as_array().filter(|v| !v.is_empty()) {
                 let _ = write!(
                     body,
@@ -533,6 +544,39 @@ mod tests {
                     assert!(html.contains(&pair), "{language} redact={redact}: {pair}");
                     assert_eq!(html.contains("SYNTHETIC002"), !redact);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn html_report_marks_only_the_drive_with_incomplete_readings() {
+        for (language, notice) in [
+            ("en", "SMART readings for this drive are incomplete."),
+            ("tr", "Bu diskin SMART verileri eksik okundu."),
+        ] {
+            let state = json!({
+                "language": language,
+                "disks": [
+                    {"model": "Complete", "read_incomplete": false, "metrics": {"temperature_c": 31}},
+                    {"model": "Partial", "read_incomplete": true, "serial": "SYNTHETIC004",
+                     "read_warning": "raw probe output", "metrics": {"temperature_c": 42}}
+                ]
+            });
+            for redact in [false, true] {
+                let html = render_html_report("snapshot", &state, None, redact);
+                let mut cards = html
+                    .split("<section class=\"card\">")
+                    .skip(1)
+                    .map(|card| card.split_once("</section>").unwrap().0);
+                let complete = cards.next().unwrap();
+                let partial = cards.next().unwrap();
+                assert!(complete.contains("Complete") && complete.contains("31 °C"));
+                assert!(!complete.contains(notice));
+                assert!(partial.contains("Partial") && partial.contains("42 °C"));
+                assert!(partial.contains(notice));
+                assert_eq!(html.matches(notice).count(), 1);
+                assert!(!html.contains("raw probe output"));
+                assert_eq!(html.contains("SYNTHETIC004"), !redact);
             }
         }
     }
