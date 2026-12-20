@@ -49,7 +49,7 @@ export function rustFiles(dir = rustDir) {
 
 const countPlaceholders = (s) => (s.match(/\{[^}]*\}/g) || []).length;
 
-export function collectRustPairs() {
+export function collectRustPairs({ includeReportLabels = true } = {}) {
   const regs = [
     {
       re: new RegExp(
@@ -77,6 +77,9 @@ export function collectRustPairs() {
   const pairs = new Map();
   for (const file of rustFiles()) {
     const src = productionSource(file);
+    if (includeReportLabels && file === path.join(rustDir, "report.rs")) {
+      for (const [tr, en] of reportLabels(src).values()) if (!pairs.has(tr)) pairs.set(tr, en);
+    }
     for (const { re, tr, en } of regs) {
       re.lastIndex = 0;
       let m;
@@ -96,7 +99,10 @@ export function collectRustPairs() {
 export function buildPairs() {
   const merged = new Map();
   for (const [t, e] of MANUAL_PAIRS) if (!merged.has(t)) merged.set(t, e);
-  for (const [t, e] of collectRustPairs()) if (!merged.has(t)) merged.set(t, e);
+  // Report-only labels are already localized. They must not translate filenames in the UI.
+  for (const [t, e] of collectRustPairs({ includeReportLabels: false })) {
+    if (!merged.has(t)) merged.set(t, e);
+  }
   return [...merged.entries()].sort((a, b) => a[0].localeCompare(b[0], "en"));
 }
 
@@ -112,16 +118,39 @@ export function renderDataFile(pairs) {
   );
 }
 
-/** Every Turkish string literal in production Rust code: [file, line, text]. */
+// The report is localized before it reaches the UI. Recognize only the Turkish
+// argument at each call site, without translating matching filenames globally.
+function reportLabels(src) {
+  const labels = new Map();
+  const report = /^pub fn render_html_report\([\s\S]*?^}/m.exec(src);
+  if (!report) return labels;
+  const helper = /let t = \|tr: &'static str, en_s: &'static str\| crate::i18n::pick\(en, tr, en_s\);/.exec(report[0]);
+  if (!helper) return labels;
+  const call = new RegExp(String.raw`(?<![\w.:])t\(\s*` + LIT + String.raw`\s*,\s*` + LIT + String.raw`\s*,?\s*\)`, "gd");
+  const from = helper.index + helper[0].length;
+  // Conservatively stop at a new binding, including a destructured one.
+  const body = report[0].slice(from).split(/\b(?:let\s+[^=;\n]*?\b|fn\s+)t\b/, 1)[0];
+  const start = report.index + from;
+  for (const match of body.matchAll(call)) {
+    const tr = unescapeRust(match[1]);
+    const en = unescapeRust(match[2]);
+    if (!en.trim() || tr === en || TURKISH.test(en) || countPlaceholders(tr) !== countPlaceholders(en)) continue;
+    labels.set(start + match.indices[1][0], [tr, en]);
+  }
+  return labels;
+}
+
+/** Turkish literals still requiring a backend translation: [file, line, text]. */
 export function rustTurkishLiterals() {
   const out = [];
   for (const file of rustFiles()) {
     const src = productionSource(file);
+    const labels = file === path.join(rustDir, "report.rs") ? reportLabels(src) : null;
     const re = /"((?:[^"\\\n]|\\.)*)"/g;
     let m;
     while ((m = re.exec(src))) {
       const text = unescapeRust(m[1]);
-      if (!TURKISH.test(text)) continue;
+      if (labels?.has(m.index + 1) || !TURKISH.test(text)) continue;
       const line = src.slice(0, m.index).split("\n").length;
       out.push([path.relative(rustDir, file).replace(/\\/g, "/"), line, text]);
     }
