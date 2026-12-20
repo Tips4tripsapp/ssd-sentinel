@@ -566,9 +566,10 @@ mod tests {
             let events = store.events(None, source).unwrap();
             let rows = events.as_array().unwrap();
             assert_eq!(rows.len(), 200);
-            for (n, pair) in (101..=200).rev().zip(rows.chunks_exact(2)) {
-                assert_eq!(pair[0]["message"], format!("{source}/disk-b/{n}"));
-                assert_eq!(pair[1]["message"], format!("{source}/disk-a/{n}"));
+            let (pairs, _) = rows.as_chunks::<2>();
+            for (n, [b, a]) in (101..=200).rev().zip(pairs) {
+                assert_eq!(b["message"], format!("{source}/disk-b/{n}"));
+                assert_eq!(a["message"], format!("{source}/disk-a/{n}"));
             }
         }
     }
