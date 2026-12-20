@@ -554,6 +554,30 @@ test("findCompanionDrive selects best NTFS HDD for SSD and >=20 GiB NTFS SSD for
   assert.equal(findCompanionDrive([disks[0], disks[2]], disks[0]), null);
 });
 
+test("findCompanionDrive excludes full or unmeasured HDDs and keeps the best eligible target", () => {
+  const ssd = { id: "ssd", model: "SSD", type: "SSD", volumes: [] };
+  const hdd = (id: string, free: number | null) => ({
+    id,
+    model: id,
+    type: "HDD",
+    volumes: [{ letter: id, filesystem: "NTFS", free_bytes: free }],
+  });
+  for (const free of [null, 0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(findCompanionDrive([ssd, hdd("D", free)], ssd), null, `free=${free}`);
+  }
+  assert.equal(findCompanionDrive([ssd, hdd("D", 1)], ssd)?.free_bytes, 1);
+  assert.equal(findCompanionDrive([ssd, hdd("D", 1), hdd("E", 2)], ssd)?.letter, "E");
+
+  const source = hdd("D", 1);
+  const threshold = 20 * 1024 ** 3;
+  const target = (free: number) => ({
+    ...ssd,
+    volumes: [{ letter: "C", filesystem: "NTFS", free_bytes: free }],
+  });
+  assert.equal(findCompanionDrive([source, target(threshold - 1)], source), null);
+  assert.equal(findCompanionDrive([source, target(threshold)], source)?.role, "ssd_boost");
+});
+
 test("English locale formatting and helper translations", () => {
   assert.equal(format(1234.5, 1, "en"), "1,234.5");
   assert.equal(format(1234.5, 1, "tr"), "1.234,5");
