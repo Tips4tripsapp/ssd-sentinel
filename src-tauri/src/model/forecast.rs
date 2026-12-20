@@ -20,14 +20,14 @@ pub(super) fn parse_counter(sample: &Value, key: &str, low16: bool) -> Option<u6
     }
 }
 
-pub(super) fn parse_counter_delta(
-    first: &Value,
-    last: &Value,
+fn parse_counter_delta<'a>(
+    samples: impl DoubleEndedIterator<Item = &'a Value>,
     key: &str,
     low16: bool,
 ) -> Option<i64> {
-    let a = parse_counter(first, key, low16)?;
-    let b = parse_counter(last, key, low16)?;
+    let mut readings = samples.filter_map(|sample| parse_counter(sample, key, low16));
+    let a = readings.next()?;
+    let b = readings.next_back()?;
     let diff = i128::from(b) - i128::from(a);
     Some(diff.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
@@ -89,28 +89,17 @@ pub fn compute_health_forecast(disk: &Disk, history: &[Value]) -> Value {
         return insufficient_forecast(sample_count, span_hours, base_risk);
     }
 
-    let (Some(&(latest_ts, last_7d)), Some(&(_, first_sample))) = (samples.last(), samples.first())
-    else {
+    let Some(&(latest_ts, _)) = samples.last() else {
         return insufficient_forecast(sample_count, span_hours, base_risk);
     };
     let cutoff_7d = latest_ts - Duration::days(7);
-    let window_7d: Vec<&(DateTime<Utc>, &Value)> =
-        samples.iter().filter(|(ts, _)| *ts >= cutoff_7d).collect();
-    let first_7d = if window_7d.len() >= 2 {
-        window_7d[0].1
-    } else {
-        samples
-            .iter()
-            .rev()
-            .find(|(ts, _)| *ts < cutoff_7d)
-            .map(|(_, v)| *v)
-            .unwrap_or(first_sample)
-    };
-
-    let pending_delta_7d = parse_counter_delta(first_7d, last_7d, "197", true).unwrap_or(0);
-    let reallocated_delta_7d = parse_counter_delta(first_7d, last_7d, "5", true).unwrap_or(0);
-    let uncorrectable_delta_7d = parse_counter_delta(first_7d, last_7d, "198", true)
-        .or_else(|| parse_counter_delta(first_7d, last_7d, "media_errors", false))
+    let window_7d = &samples[samples.partition_point(|(ts, _)| *ts < cutoff_7d)..];
+    let delta =
+        |key, low16| parse_counter_delta(window_7d.iter().map(|(_, sample)| *sample), key, low16);
+    let pending_delta_7d = delta("197", true).unwrap_or(0);
+    let reallocated_delta_7d = delta("5", true).unwrap_or(0);
+    let uncorrectable_delta_7d = delta("198", true)
+        .or_else(|| delta("media_errors", false))
         .unwrap_or(0);
 
     let temps: Vec<f64> = window_7d
@@ -327,8 +316,47 @@ mod tests {
         let s2 = json!({ "counters": { "5": 0x0001_0008u64, "big": u64::MAX - 4 } });
         assert_eq!(parse_counter(&s1, "5", true), Some(3));
         assert_eq!(parse_counter(&s2, "5", true), Some(8));
-        assert_eq!(parse_counter_delta(&s1, &s2, "5", true), Some(5));
-        assert_eq!(parse_counter_delta(&s1, &s2, "big", false), Some(-4));
+        assert_eq!(
+            parse_counter_delta([&s1, &s2].into_iter(), "5", true),
+            Some(5)
+        );
+        assert_eq!(
+            parse_counter_delta([&s1, &s2].into_iter(), "big", false),
+            Some(-4)
+        );
+    }
+
+    #[test]
+    fn forecast_uses_valid_weekly_endpoints_per_counter() {
+        let disk = normalise(&json!({
+            "device": { "protocol": "NVMe", "type": "nvme" },
+            "smart_status": { "passed": true },
+            "nvme_smart_health_information_log": {
+                "percentage_used": 10, "critical_warning": 0, "media_errors": 0,
+                "available_spare": 100, "available_spare_threshold": 10
+            }
+        }));
+        let mut history = [
+            json!({"time": "2026-11-25T00:00:00Z", "counters": {"197": 0, "media_errors": 0}}),
+            json!({"time": "2026-12-01T00:00:00Z", "counters": {"5": 0}}),
+            json!({"time": "2026-12-02T00:00:00Z", "counters": {"media_errors": 2, "198": 1, "5": 65537}}),
+            json!({"time": "2026-12-03T00:00:00Z", "counters": {"media_errors": 5, "197": 4}}),
+        ];
+        let forecast = compute_health_forecast(&disk, &history);
+        assert_eq!(forecast["uncorrectable_delta_7d"], 3);
+        assert_eq!(forecast["risk_level"], "critical");
+        assert_eq!(forecast["reallocated_delta_7d"], 1);
+        assert_eq!(forecast["pending_delta_7d"], 0);
+
+        let sparse = compute_health_forecast(&disk, &[history[0].clone(), history[3].clone()]);
+        assert_eq!(sparse["uncorrectable_delta_7d"], 0);
+        assert_eq!(sparse["risk_level"], "ok");
+
+        // A measured zero delta for ATA 198 takes precedence over NVMe errors.
+        history[1]["counters"]["198"] = json!(1);
+        let ata = compute_health_forecast(&disk, &history);
+        assert_eq!(ata["uncorrectable_delta_7d"], 0);
+        assert_eq!(ata["risk_level"], "warning");
     }
 
     fn forecast_writes(points: &[(i64, Option<&str>)]) -> Value {
